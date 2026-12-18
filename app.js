@@ -43,7 +43,7 @@ const newId=()=>'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6
 /* settings: a setup link carries #setup=<base64 json> */
 let cfg=ls.get('chm12-cfg',{url:'',key:'',name:''});
 (function(){const m=location.hash.match(/^#setup=(.+)$/);if(!m)return;
- try{const o=JSON.parse(decodeURIComponent(escape(atob(m[1]))));if(o.url&&o.key){cfg={...cfg,url:o.url,key:o.key};ls.set('chm12-cfg',cfg)}}catch(e){}
+ try{const o=JSON.parse(decodeURIComponent(escape(atob(m[1]))));if(o.url&&o.key){cfg={...cfg,url:o.url,key:o.key,esri:o.esri||cfg.esri||''};ls.set('chm12-cfg',cfg)}}catch(e){}
  history.replaceState(null,'',location.pathname+location.search)})();
 
 /* GPS */
@@ -79,19 +79,35 @@ $('f-tambon').innerHTML=TAM.map(x=>`<option>${x}</option>`).join('');
 $('ftypes').innerHTML=TYPES.map(x=>`<input type="radio" name="ftype" id="ft-${x.k}" value="${x.k}"><label for="ft-${x.k}"><i style="background:${x.c}"></i>${x.t}</label>`).join('');
 
 /* map */
-let map=null,layer=null,sat=null,osm=null;
+let map=null,layer=null,sat=null,osm=null,esri=null,layerCtl=null;
+const ESRI_ATTR='Powered by Esri | Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+function setBase(){if(!map)return;
+ if(layerCtl){layerCtl.remove();layerCtl=null}
+ const cur=[esri,sat,osm].find(l=>l&&map.hasLayer(l));
+ if(esri){if(map.hasLayer(esri))esri.remove();esri=null}
+ const base={};
+ if(cfg.esri){esri=L.tileLayer('https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token='+encodeURIComponent(cfg.esri),{maxZoom:21,maxNativeZoom:19,attribution:ESRI_ATTR});
+  let warned=false;esri.on('tileerror',()=>{if(warned||!online())return;warned=true;banner('โหลดภาพ Esri ไม่ได้ ตรวจรหัส API key ในแท็บตั้งค่า หรือโควตาเดือนนี้อาจหมดแล้ว');});
+  base['ภาพดาวเทียมละเอียด (Esri)']=esri;
+  /* fetch the service's own credit line for the attribution */
+  fetch('https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer?f=json&token='+encodeURIComponent(cfg.esri)).then(r=>r.json()).then(j=>{if(j&&j.copyrightText&&esri){const t='Powered by Esri | '+String(j.copyrightText).slice(0,200);if(map.hasLayer(esri)){map.attributionControl.removeAttribution(esri.options.attribution);map.attributionControl.addAttribution(t)}esri.options.attribution=t}}).catch(()=>{});}
+ base['Sentinel-2 (ภาพใหม่กว่า ละเอียด 10 ม.)']=sat;base['แผนที่ถนน']=osm;
+ const pick=cur&&cur!==esri?cur:(esri||sat);
+ [sat,osm].forEach(l=>{if(l!==pick&&map.hasLayer(l))l.remove()});
+ if(!map.hasLayer(pick))pick.addTo(map);
+ layerCtl=L.control.layers(base,null,{position:'topright',collapsed:true}).addTo(map)}
 if(window.L){
- map=L.map('map',{zoomControl:false,zoomSnap:.5,attributionControl:true}).setView([19.06,98.29],11);
+ map=L.map('map',{zoomControl:false,zoomSnap:.5,maxZoom:21,attributionControl:true}).setView([19.06,98.29],11);
  map.attributionControl.setPrefix(false);
  L.control.zoom({position:'bottomright'}).addTo(map);
  map.createPane('sat').style.zIndex=250;
- sat=L.imageOverlay('sat.jpg',SAT_BOUNDS,{pane:'sat',interactive:false}).addTo(map);
- osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+ sat=L.imageOverlay('sat.jpg',SAT_BOUNDS,{pane:'sat',interactive:false,attribution:'Sentinel-2 cloudless (s2maps.eu) by EOX IT Services GmbH, Contains modified Copernicus Sentinel data, CC BY-NC-SA 4.0'});
+ osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:21,maxNativeZoom:19,attribution:'© OpenStreetMap contributors'});
+ setBase();
  layer=L.layerGroup().addTo(map);meLayer=L.layerGroup().addTo(map);
  map.on('click',e=>{if(drawing){addV([+e.latlng.lat.toFixed(6),+e.latlng.lng.toFixed(6)]);return}if(!picking)return;
   $('f-coord').value=e.latlng.lat.toFixed(6)+', '+e.latlng.lng.toFixed(6);fix=null;endPick();showCoord()});
 }else{$('mapbox').hidden=true;banner('โหลดแผนที่ไม่ได้ ต้องเปิดแอปครั้งแรกตอนมีเน็ต')}
-$('satbtn').onclick=()=>{if(!map)return;const s=map.hasLayer(sat);if(s){sat.remove();osm.addTo(map);$('satbtn').textContent='ภาพดาวเทียม'}else{osm.remove();sat.addTo(map);$('satbtn').textContent='แผนที่ถนน'}$('attr').hidden=s};
 $('mebtn').onclick=async()=>{$('mebtn').textContent='กำลังหาตำแหน่ง…';
  try{const f=await getFix(null,15000,25);me=f;drawMe();map&&map.setView([f.lat,f.lng],Math.max(map.getZoom(),14));$('mebtn').textContent='±'+f.acc+' ม.'}catch(e){banner(gpsErr(e));$('mebtn').textContent='ตำแหน่งฉัน'}};
 function drawMe(){if(!map||!me)return;meLayer.clearLayers();L.circle([me.lat,me.lng],{radius:me.acc,color:'#1c7ed6',weight:1,fillOpacity:.12,interactive:false}).addTo(meLayer);L.circleMarker([me.lat,me.lng],{radius:7,color:'#fff',weight:3,fillColor:'#1c7ed6',fillOpacity:1,interactive:false}).addTo(meLayer)}
@@ -273,13 +289,13 @@ function tab(n){['list','sum','set'].forEach(x=>{$('t-'+x).setAttribute('aria-se
 $('t-list').onclick=()=>tab('list');$('t-sum').onclick=()=>tab('sum');$('t-set').onclick=()=>tab('set');
 
 /* settings */
-$('s-url').value=cfg.url;$('s-key').value=cfg.key;$('s-name').value=cfg.name;
+$('s-url').value=cfg.url;$('s-key').value=cfg.key;$('s-name').value=cfg.name;$('s-esri').value=cfg.esri||'';
 $('s-save').onclick=async()=>{const url=$('s-url').value.trim();
  if(!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(url)){$('s-msg').textContent='ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec';return}
- cfg={url,key:$('s-key').value.trim(),name:$('s-name').value.trim()};ls.set('chm12-cfg',cfg);$('s-msg').textContent='กำลังทดสอบ…';
+ cfg={url,key:$('s-key').value.trim(),name:$('s-name').value.trim(),esri:$('s-esri').value.trim()};ls.set('chm12-cfg',cfg);setBase();$('s-msg').textContent='กำลังทดสอบ…';
  try{await api('ping');$('s-msg').textContent='เชื่อมต่อได้แล้ว';load();flush()}catch(e){$('s-msg').textContent=e.message==='key'?'รหัสหน่วยไม่ถูกต้อง':'เชื่อมต่อไม่ได้ ตรวจลิงก์และเน็ต'}};
 $('s-link').onclick=async()=>{if(!cfg.url||!cfg.key){$('s-msg').textContent='บันทึกการตั้งค่าก่อน';return}
- const link=location.origin+location.pathname+'#setup='+btoa(unescape(encodeURIComponent(JSON.stringify({url:cfg.url,key:cfg.key}))));
+ const link=location.origin+location.pathname+'#setup='+btoa(unescape(encodeURIComponent(JSON.stringify({url:cfg.url,key:cfg.key,esri:cfg.esri||''}))));
  try{await navigator.clipboard.writeText(link);$('s-msg').textContent='คัดลอกลิงก์แล้ว ส่งให้ลูกน้องทาง LINE ได้'}catch(e){$('s-msg').textContent=link}};
 $('q-send').onclick=()=>flush().then(load);$('reload').onclick=()=>load();
 
