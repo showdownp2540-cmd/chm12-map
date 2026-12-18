@@ -316,5 +316,5 @@ $('dlkml').onclick=()=>dl('จุดเสี่ยง-ชม12-'+today()+'.kml'
 
 /* start */
 pts=applyQueue(base);render();netState();load().then(flush);
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
 }
